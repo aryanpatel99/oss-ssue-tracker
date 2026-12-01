@@ -438,3 +438,96 @@ class GitHubClient:
             batch_size=batch_size,
             **filters,
         )
+
+    # GitHub rejects search queries longer than 256 characters.
+    MAX_QUERY_LENGTH = 256
+
+    @staticmethod
+    def _label_qualifier(labels: List[str]) -> str:
+        """label:"a","b" matches issues carrying ANY of the labels."""
+        if not labels:
+            return ""
+        return "label:" + ",".join(f'"{l}"' for l in labels) + " "
+
+    @classmethod
+    def batch_orgs_by_length(cls, orgs: List[str], fixed_part: str) -> List[List[str]]:
+        """Groups org logins so each `org:a org:b ... <fixed_part>` query fits GitHub's length limit."""
+        budget = cls.MAX_QUERY_LENGTH - len(fixed_part)
+        batches: List[List[str]] = []
+        current: List[str] = []
+        used = 0
+        for org in orgs:
+            cost = len(f"org:{org} ")
+            if current and used + cost > budget:
+                batches.append(current)
+                current, used = [], 0
+            current.append(org)
+            used += cost
+        if current:
+            batches.append(current)
+        return batches
+
+    def fetch_org_issues(
+        self,
+        orgs: List[Dict[str, Any]],
+        target_labels: List[str],
+        source: str = "NST",
+        days_back: Union[int, float] = 14,
+        min_comments: Optional[int] = None,
+        max_comments: Optional[int] = None,
+        require_unassigned: bool = True,
+        require_no_linked_prs: bool = True,
+        pause_seconds: float = 3.0,
+    ) -> List[Dict[str, Any]]:
+        """
+        Searches whole GitHub organisations (not single repos) for beginner-labelled,
+        unclaimed issues. Labels go into the query itself, which keeps each search
+        cheap for GitHub and avoids its secondary rate limit.
+        """
+        since_date = (datetime.now(timezone.utc) - timedelta(days=days_back)).strftime("%Y-%m-%d")
+        meta = {o["org"].lower(): o for o in orgs if o.get("org")}
+        fixed = (
+            "is:issue is:open "
+            f"{self._claim_filters(min_comments, max_comments, require_unassigned, require_no_linked_prs)}"
+            f"{self._label_qualifier(target_labels)}"
+            f"created:>={since_date}"
+        )
+        batches = self.batch_orgs_by_length([o["org"] for o in orgs if o.get("org")], fixed)
+        logger.info(f"Querying {len(meta)} {source} organisations in {len(batches)} searches (past {since_date})...")
+
+        collected: List[Dict[str, Any]] = []
+        seen_urls = set()
+        for batch in batches:
+            query = " ".join(f"org:{o}" for o in batch) + " " + fixed
+            for item in self.search_issues(query):
+                if item.get("pull_request") is not None:
+                    continue
+                html_url = item.get("html_url", "")
+                if not html_url or html_url in seen_urls:
+                    continue
+                if require_unassigned and (item.get("assignees") or item.get("assignee")):
+                    continue
+                parts = html_url.split("/")
+                if len(parts) < 5:
+                    continue
+                full_repo = f"{parts[3]}/{parts[4]}"
+                org_meta = meta.get(parts[3].lower(), {})
+                seen_urls.add(html_url)
+                collected.append({
+                    "id": item["id"],
+                    "source": source,
+                    "company": org_meta.get("name", parts[3]),
+                    "repo": full_repo,
+                    "number": item.get("number"),
+                    "title": item.get("title", ""),
+                    "url": html_url,
+                    "language": "Multi",
+                    "labels": [lbl.get("name", "") for lbl in item.get("labels", [])],
+                    "created_at": item.get("created_at"),
+                    "comments": item.get("comments", 0),
+                    "nst_contributors": org_meta.get("nst_contributors", 0),
+                })
+            time.sleep(pause_seconds)
+
+        logger.info(f"Found {len(collected)} qualifying {source} organisation issues.")
+        return collected

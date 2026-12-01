@@ -245,6 +245,13 @@ def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> 
         </button>
         <button
           type="button"
+          data-source="NST"
+          class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-gray-400 hover:text-white hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-teal-400/50"
+        >
+          NST <span id="count-nst" class="ml-1 text-[10px] font-mono tabular-nums text-gray-500">0</span>
+        </button>
+        <button
+          type="button"
           data-source="GSOC"
           class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-gray-400 hover:text-white hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/50"
         >
@@ -406,6 +413,7 @@ def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> 
       const countAsfwEl = document.getElementById('count-aswf');
       const countLfxEl = document.getElementById('count-lfx');
       const countGsocEl = document.getElementById('count-gsoc');
+      const countNstEl = document.getElementById('count-nst');
       const countStartupEl = document.getElementById('count-startup');
       const activeFilterLabel = document.getElementById('active-filter-label');
       const sourceButtons = document.querySelectorAll('.filter-source-btn');
@@ -417,6 +425,7 @@ def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> 
       const aswfCount = issues.filter(i => (i.source || '').toUpperCase() === 'ASWF').length;
       const lfxCount = issues.filter(i => (i.source || '').toUpperCase() === 'LFX').length;
       const gsocCount = issues.filter(i => (i.source || '').toUpperCase() === 'GSOC').length;
+      const nstCount = issues.filter(i => (i.source || '').toUpperCase() === 'NST').length;
       const startupCount = issues.filter(i => (i.source || '').toUpperCase() === 'STARTUP').length;
 
       badgeTotalEl.textContent = `${{totalCount}} Active`;
@@ -425,6 +434,7 @@ def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> 
       if (countAsfwEl) countAsfwEl.textContent = aswfCount;
       if (countLfxEl) countLfxEl.textContent = lfxCount;
       if (countGsocEl) countGsocEl.textContent = gsocCount;
+      if (countNstEl) countNstEl.textContent = nstCount;
       countStartupEl.textContent = startupCount;
 
       function escapeHtml(str) {{
@@ -454,6 +464,7 @@ def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> 
           const isAswf = srcUpper === 'ASWF';
           const isLfx = srcUpper === 'LFX';
           const isGsoc = srcUpper === 'GSOC';
+          const isNst = srcUpper === 'NST';
           let sourceLabel = 'Startup';
           let badgeClasses = 'border-pink-400/20 bg-pink-500/10 text-pink-300';
           let dotClasses = 'bg-pink-400';
@@ -489,6 +500,13 @@ def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> 
             cardHoverBorder = 'hover:border-amber-500/30';
             cardHoverGlow = 'hover:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.4),0_0_0_1px_rgba(245,158,11,0.15)]';
             titleHover = 'group-hover:text-amber-300';
+          }} else if (isNst) {{
+            sourceLabel = 'NST';
+            badgeClasses = 'border-teal-400/20 bg-teal-500/10 text-teal-300';
+            dotClasses = 'bg-teal-400';
+            cardHoverBorder = 'hover:border-teal-500/30';
+            cardHoverGlow = 'hover:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.4),0_0_0_1px_rgba(45,212,191,0.15)]';
+            titleHover = 'group-hover:text-teal-300';
           }}
 
           const repo = issue.repo || '';
@@ -623,7 +641,7 @@ def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> 
         // Update Label
         let filterParts = [];
         if (currentSource !== 'ALL') {{
-          const srcLabels = {{ 'CNCF': 'CNCF', 'ASWF': 'ASWF', 'LFX': 'LFX', 'GSOC': 'GSoC', 'STARTUP': 'Startups' }};
+          const srcLabels = {{ 'CNCF': 'CNCF', 'ASWF': 'ASWF', 'LFX': 'LFX', 'GSOC': 'GSoC', 'NST': 'NST orgs', 'STARTUP': 'Startups' }};
           filterParts.push(srcLabels[currentSource] || currentSource);
         }}
         if (selectedTag) filterParts.push(`tag: "${{selectedTag}}"`);

@@ -6,6 +6,10 @@ settings:
   aswf_days_back: 14            # Keep ASWF issues for 2 weeks
   lfx_days_back: 30             # Keep LFX mentorship issues for 30 days
   gsoc_days_back: 14            # Keep GSoC issues for 2 weeks
+  nst_days_back: 14
+  # Whole-organisation search over the orgs in nst_orgs.yaml (scripts/sync_nst_orgs.py).
+  track_nst_orgs: true
+  nst_orgs_file: "nst_orgs.yaml"
   startup_days_back: 7          # Keep startup issues for 1 week
   min_comments: 1               # Active discussion threshold (minimum 1 comment)
   max_comments: 6               # Keep upper bound so issue is not already overrun
@@ -250,6 +254,13 @@ startup_projects:
 
 # GSoC (Google Summer of Code) Organizations
 # Curated from GSoC 2026 accepted orgs — provides stipends for student contributors
+# Labels for NST organisation search. They go into the GitHub query itself
+# (exact match, any of them), so keep the list short: the query has a 256-char limit.
+nst_target_labels:
+  - "good first issue"
+  - "help wanted"
+  - "good-first-issue"
+
 gsoc_target_labels:
   - "good first issue"
   - "good-first-issue"

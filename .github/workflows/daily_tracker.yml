@@ -17,6 +17,8 @@ concurrency:
 jobs:
   track-and-update:
     runs-on: ubuntu-latest
+    # GitHub's search rate limits can make a run slow; never let one hang for hours.
+    timeout-minutes: 60
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
