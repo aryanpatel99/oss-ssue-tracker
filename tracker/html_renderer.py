@@ -1,20 +1,19 @@
 """
-HTML Renderer for CNCF & OSS Startup Issues.
-Produces a minimal, high-performance dark theme page polished with the better-ui skill:
-- Concentric border radius math across nested surfaces
-- Layered transparent shadows & depth rings instead of harsh borders
-- Tactile scale(0.96) press feedback on buttons
-- Optical alignment on icon + text elements
-- 1px neutral image outlines on avatars (dark mode white/10)
-- Optical icon stroke weight matched to adjacent typography
-- Staggered entry animation with reduced-motion support
-- Precise transitions on exact changing properties
+HTML renderer for the issue tracker dashboard (index.html).
+
+A single self-contained page: plain CSS (no framework or CDN script), the issue
+data embedded as JSON, and a small vanilla-JS engine for search, filters,
+sorting and paging. Light theme by default with a dark toggle.
+
+Hierarchy, top to bottom: one big number (open issues), a quiet stat row, the
+filter bar, then cards whose title is the heaviest text. Colour is reserved for
+signal: source chips, "Good first issue", "New", and NST student activity.
 """
 
+import html
 import json
 from datetime import datetime, timedelta, timezone
-from typing import List, Dict, Any
-
+from typing import Any, Dict, List
 
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
 
@@ -27,712 +26,600 @@ def format_last_updated(timestamp: datetime | None = None) -> str:
     return f"{ist_time} IST · {utc_display} UTC"
 
 
-def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> str:
-    """Generates a complete standalone index.html page with embedded issues JSON."""
-    if not last_updated:
-        last_updated = format_last_updated()
+def _created_at_key(issue: Dict[str, Any]) -> datetime:
+    try:
+        value = (issue.get("created_at") or "").replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return datetime.min.replace(tzinfo=timezone.utc)
 
-    def created_at_key(issue: Dict[str, Any]) -> datetime:
-        try:
-            value = (issue.get("created_at") or "").replace("Z", "+00:00")
-            parsed = datetime.fromisoformat(value)
-            if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
-            return parsed.astimezone(timezone.utc)
-        except (TypeError, ValueError, OverflowError):
-            return datetime.min.replace(tzinfo=timezone.utc)
 
+def _embed_json(issues: List[Dict[str, Any]]) -> str:
     # Escape <, > and & so an issue title like "</script>" cannot close the
     # data tag and inject HTML; JSON.parse decodes these escapes unchanged.
-    json_data = (
-        json.dumps(sorted(issues, key=created_at_key, reverse=True), ensure_ascii=False)
+    return (
+        json.dumps(sorted(issues, key=_created_at_key, reverse=True), ensure_ascii=False)
         .replace("&", "\\u0026")
         .replace("<", "\\u003c")
         .replace(">", "\\u003e")
     )
 
-    return f"""<!DOCTYPE html>
-<html lang="en" class="dark">
+
+# (data-source value, button label, CSS colour token)
+SOURCES = [
+    ("ALL", "All", ""),
+    ("CNCF", "CNCF", "cncf"),
+    ("ASWF", "ASWF", "aswf"),
+    ("LFX", "LFX", "lfx"),
+    ("GSOC", "GSoC", "gsoc"),
+    ("NST", "NST orgs", "nst"),
+    ("STARTUP", "Startups", "startup"),
+]
+
+
+def _source_buttons() -> str:
+    out = []
+    for value, label, token in SOURCES:
+        dot = f'<span class="dot dot-{token}"></span>' if token else ""
+        pressed = "true" if value == "ALL" else "false"
+        out.append(
+            f'<button type="button" class="seg-btn" data-source="{value}" aria-pressed="{pressed}">'
+            f'{dot}{label}<span class="seg-count" id="count-{value.lower()}">0</span></button>'
+        )
+    return "\n          ".join(out)
+
+
+def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> str:
+    """Generates a complete standalone index.html page with embedded issues JSON."""
+    if not last_updated:
+        last_updated = format_last_updated()
+    return (
+        PAGE_TEMPLATE
+        .replace("__SOURCE_BUTTONS__", _source_buttons())
+        .replace("__LAST_UPDATED__", html.escape(last_updated))
+        .replace("__ISSUES_JSON__", _embed_json(issues))
+    )
+
+
+PAGE_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CNCF, ASWF, GSoC &amp; Open Source Startup Issue Tracker</title>
-  <meta name="description" content="Tracks CNCF, ASWF, GSoC organizations, LFX Mentorship, and high-growth YC open-source startups for open issues with active discussions, unassigned status, and no open pull requests.">
+  <title>Open Source Issue Tracker</title>
+  <meta name="description" content="Open, unassigned beginner-friendly issues with no linked pull request, across CNCF, ASWF, LFX Mentorship, GSoC organisations, NST Opensource Tracker orgs and open-source startups.">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  
-  <!-- Fonts: Geist, Geist Mono, and Inter -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@300;400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
   <script>
-    tailwind.config = {{
-      darkMode: 'class',
-      theme: {{
-        extend: {{
-          fontFamily: {{
-            sans: ['Geist', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'system-ui', 'sans-serif'],
-            mono: ['"Geist Mono"', 'ui-monospace', 'monospace'],
-          }},
-          colors: {{
-            gray: {{
-              750: '#263342',
-              800: '#1f2937',
-              850: '#17202e',
-              900: '#111827',
-              950: '#0b0f17',
-            }}
-          }},
-          letterSpacing: {{
-            tighter: '-0.04em',
-            tight: '-0.025em',
-          }}
-        }}
-      }}
-    }}
+    // Apply a saved dark-mode choice before first paint (light is the default).
+    try { if (localStorage.getItem('theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
   </script>
-  
   <style>
-    :root {{
-      --font-sans: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }}
-    body {{
-      font-family: var(--font-sans);
-      letter-spacing: -0.025em;
-      background-color: #0b0f17;
-      color: #ffffff;
+    :root, :root[data-theme="light"] {
+      --bg: #f5f6f8;
+      --surface: #ffffff;
+      --surface-2: #f1f3f6;
+      --line: #e3e6eb;
+      --line-strong: #cfd4dc;
+      --ink: #0f172a;
+      --ink-2: #475569;
+      --ink-3: #8a94a6;
+      --accent: #2563eb;
+      --accent-soft: #e8efff;
+      --accent-ink: #1d4ed8;
+      --good: #15803d;
+      --good-soft: #dcfce7;
+      --help: #1d4ed8;
+      --help-soft: #e0eaff;
+      --new: #c2410c;
+      --new-soft: #ffedd5;
+      --nst: #0f766e;
+      --nst-soft: #ccfbf1;
+      --cncf: #0284c7;
+      --aswf: #059669;
+      --lfx: #7c3aed;
+      --gsoc: #d97706;
+      --startup: #db2777;
+      --shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.06);
+      --shadow-hover: 0 4px 10px rgba(15, 23, 42, 0.06), 0 12px 28px rgba(15, 23, 42, 0.08);
+      color-scheme: light;
+    }
+    :root[data-theme="dark"] {
+      --bg: #0b0f17;
+      --surface: #131925;
+      --surface-2: #1a2130;
+      --line: #232c3d;
+      --line-strong: #33405a;
+      --ink: #eef2f8;
+      --ink-2: #a6b0c3;
+      --ink-3: #6b778d;
+      --accent: #6b9cff;
+      --accent-soft: #1b2a4a;
+      --accent-ink: #9dbcff;
+      --good: #4ade80;
+      --good-soft: #12331f;
+      --help: #93b4ff;
+      --help-soft: #1a2747;
+      --new: #fb923c;
+      --new-soft: #3a2212;
+      --nst: #2dd4bf;
+      --nst-soft: #0e3330;
+      --cncf: #38bdf8;
+      --aswf: #34d399;
+      --lfx: #a78bfa;
+      --gsoc: #fbbf24;
+      --startup: #f472b6;
+      --shadow: 0 0 0 1px rgba(255, 255, 255, 0.02);
+      --shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.45);
+      color-scheme: dark;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
-    }}
-    h1, h2, h3, h4, p, a, span, button, input, time {{
-      letter-spacing: -0.025em;
-    }}
-    ::-webkit-scrollbar {{
-      width: 6px;
-      height: 6px;
-    }}
-    ::-webkit-scrollbar-track {{
-      background: #0b0f17;
-    }}
-    ::-webkit-scrollbar-thumb {{
-      background: #283141;
-      border-radius: 3px;
-    }}
-    ::-webkit-scrollbar-thumb:hover {{
-      background: #3b465a;
-    }}
-    @keyframes cardEnter {{
-      from {{
-        opacity: 0;
-        transform: translateY(6px);
-      }}
-      to {{
-        opacity: 1;
-        transform: translateY(0);
-      }}
-    }}
-    .card-enter {{
-      animation: cardEnter 200ms cubic-bezier(0.2, 0, 0, 1) both;
-      animation-delay: var(--stagger-delay, 0ms);
-    }}
-    @media (prefers-reduced-motion: reduce) {{
-      .card-enter,
-      * {{
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-      }}
-    }}
+    }
+    a { color: inherit; text-decoration: none; }
+    button, input, select { font: inherit; color: inherit; }
+    [hidden] { display: none !important; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+    .wrap { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+    .icon { width: 16px; height: 16px; flex: none; }
+
+    /* Top bar */
+    .topbar { border-bottom: 1px solid var(--line); background: var(--surface); }
+    .topbar .wrap { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 56px; }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+    .brand img { width: 24px; height: 24px; }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .icon-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      height: 34px; padding: 0 12px; border-radius: 8px;
+      border: 1px solid var(--line); background: var(--surface); color: var(--ink-2);
+      font-size: 13px; font-weight: 500; cursor: pointer;
+      transition: background-color .15s, color .15s, border-color .15s;
+    }
+    .icon-btn:hover { background: var(--surface-2); color: var(--ink); border-color: var(--line-strong); }
+    .icon-btn.square { width: 34px; padding: 0; }
+    .theme-dark-icon { display: none; }
+    :root[data-theme="dark"] .theme-dark-icon { display: block; }
+    :root[data-theme="dark"] .theme-light-icon { display: none; }
+
+    /* Hero */
+    .hero { padding: 32px 0 20px; }
+    .hero-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
+    .hero-kicker { margin: 0 0 6px; color: var(--ink-2); font-size: 13px; font-weight: 500; }
+    .hero-number { display: flex; align-items: baseline; gap: 12px; margin: 0; flex-wrap: wrap; }
+    .hero-number strong { font-size: 52px; line-height: 1; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+    .hero-number span { font-size: 18px; font-weight: 500; color: var(--ink-2); }
+    .hero-sub { margin: 10px 0 0; color: var(--ink-2); max-width: 620px; }
+    .stats { display: flex; gap: 8px; flex-wrap: wrap; }
+    .stat {
+      display: flex; flex-direction: column; gap: 2px; min-width: 128px;
+      padding: 10px 14px; border-radius: 10px; background: var(--surface);
+      border: 1px solid var(--line); box-shadow: var(--shadow); cursor: pointer; text-align: left;
+      transition: border-color .15s, background-color .15s;
+    }
+    .stat:hover { border-color: var(--line-strong); }
+    .stat[aria-pressed="true"] { border-color: currentColor; box-shadow: 0 0 0 1px currentColor; }
+    .stat b { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+    .stat small { font-size: 12px; color: var(--ink-2); font-weight: 500; }
+    .stat.new { color: var(--new); }
+    .stat.good { color: var(--good); }
+    .stat.nst { color: var(--nst); }
+
+    /* Sticky filter bar */
+    .filters {
+      position: sticky; top: 0; z-index: 20;
+      background: color-mix(in srgb, var(--bg) 88%, transparent);
+      backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px);
+      border-bottom: 1px solid var(--line);
+    }
+    .filters .wrap { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; padding-bottom: 12px; }
+    .filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .seg {
+      display: flex; gap: 2px; padding: 3px; border-radius: 10px;
+      background: var(--surface-2); border: 1px solid var(--line);
+      overflow-x: auto; scrollbar-width: none; max-width: 100%;
+    }
+    .seg::-webkit-scrollbar { display: none; }
+    .seg-btn {
+      display: inline-flex; align-items: center; gap: 6px; flex: none;
+      height: 30px; padding: 0 10px; border: 0; border-radius: 7px;
+      background: transparent; color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer;
+      transition: background-color .15s, color .15s, box-shadow .15s;
+    }
+    .seg-btn:hover { color: var(--ink); }
+    .seg-btn[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow), 0 0 0 1px var(--line); }
+    .seg-count { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+    .seg-btn[aria-pressed="true"] .seg-count { color: var(--ink-2); }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .dot-cncf { background: var(--cncf); } .dot-aswf { background: var(--aswf); } .dot-lfx { background: var(--lfx); }
+    .dot-gsoc { background: var(--gsoc); } .dot-nst { background: var(--nst); } .dot-startup { background: var(--startup); }
+
+    .search { position: relative; flex: 1 1 260px; min-width: 200px; }
+    .search .icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; }
+    .search input {
+      width: 100%; height: 36px; padding: 0 34px; border-radius: 9px;
+      border: 1px solid var(--line); background: var(--surface); outline: none; font-size: 13px;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    .search input::-webkit-search-cancel-button { display: none; }
+    .search input::placeholder { color: var(--ink-3); }
+    .search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .search .clear {
+      position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+      width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--ink-3); cursor: pointer; display: none;
+    }
+    .search .clear:hover { background: var(--surface-2); color: var(--ink); }
+    .chip-toggle {
+      display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+      border-radius: 999px; border: 1px solid var(--line); background: var(--surface);
+      color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer;
+      transition: background-color .15s, color .15s, border-color .15s;
+    }
+    .chip-toggle:hover { border-color: var(--line-strong); color: var(--ink); }
+    .chip-toggle[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-soft); border-color: transparent; }
+    .chip-toggle[data-toggle="new"][aria-pressed="true"] { color: var(--new); background: var(--new-soft); }
+    .chip-toggle[data-toggle="good"][aria-pressed="true"] { color: var(--good); background: var(--good-soft); }
+    .chip-toggle[data-toggle="nst"][aria-pressed="true"] { color: var(--nst); background: var(--nst-soft); }
+    .select {
+      height: 32px; padding: 0 28px 0 10px; border-radius: 8px; border: 1px solid var(--line);
+      background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a94a6' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 9px center;
+      appearance: none; -webkit-appearance: none; font-size: 13px; color: var(--ink-2); cursor: pointer;
+    }
+    .select:hover { border-color: var(--line-strong); }
+    .spacer { flex: 1; }
+
+    /* Results */
+    .results-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 0 12px; color: var(--ink-2); font-size: 13px; }
+    .results-head strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+    .link-btn { border: 0; background: none; color: var(--accent); font-size: 13px; font-weight: 500; cursor: pointer; padding: 0; }
+    .link-btn:hover { text-decoration: underline; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 12px; }
+
+    .card {
+      min-width: 0;
+      position: relative; display: flex; flex-direction: column; gap: 10px;
+      padding: 14px 16px; border-radius: 12px; background: var(--surface);
+      border: 1px solid var(--line); box-shadow: var(--shadow);
+      transition: box-shadow .18s, border-color .18s, transform .18s;
+    }
+    .card:hover { box-shadow: var(--shadow-hover); border-color: var(--line-strong); transform: translateY(-1px); }
+    .card-top { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--ink-2); }
+    .src {
+      display: inline-flex; align-items: center; gap: 5px; flex: none;
+      height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600;
+      background: var(--surface-2); color: var(--ink-2);
+    }
+    .repo { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--ink-2); font-weight: 500; }
+    .repo:hover { color: var(--ink); text-decoration: underline; }
+    .repo img { width: 16px; height: 16px; border-radius: 4px; flex: none; background: var(--surface-2); }
+    .repo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .time { margin-left: auto; flex: none; color: var(--ink-3); font-size: 12px; }
+    .badge-new {
+      flex: none; height: 20px; padding: 0 7px; display: inline-flex; align-items: center;
+      border-radius: 6px; background: var(--new-soft); color: var(--new); font-size: 11px; font-weight: 700; letter-spacing: .02em;
+    }
+    .title { font-size: 15px; line-height: 1.4; font-weight: 600; letter-spacing: -0.01em; color: var(--ink);
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+    .title::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+    .card:hover .title { color: var(--accent); }
+    .title .num { color: var(--ink-3); font-weight: 500; margin-right: 4px; }
+    .labels { display: flex; gap: 6px; flex-wrap: wrap; min-height: 22px; }
+    .label {
+      display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px;
+      font-size: 12px; font-weight: 500; background: var(--surface-2); color: var(--ink-2);
+      max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .label.good { background: var(--good-soft); color: var(--good); font-weight: 600; }
+    .label.help { background: var(--help-soft); color: var(--help); font-weight: 600; }
+    .label.more { background: transparent; color: var(--ink-3); padding: 0 2px; }
+    .card-foot { display: flex; align-items: center; gap: 14px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-2); }
+    .meta { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+    .meta .icon { width: 14px; height: 14px; color: var(--ink-3); }
+    .meta.hot { color: var(--ink); font-weight: 600; }
+    .meta.nst { margin-left: auto; color: var(--nst); font-weight: 600; }
+    .meta.nst .icon { color: var(--nst); }
+
+    .empty { display: none; padding: 56px 16px; text-align: center; border: 1px dashed var(--line-strong); border-radius: 14px; color: var(--ink-2); }
+    .empty b { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
+    .more-wrap { display: flex; justify-content: center; padding: 20px 0 8px; }
+    .more-wrap .icon-btn { height: 38px; padding: 0 18px; }
+
+    footer { margin-top: 40px; border-top: 1px solid var(--line); color: var(--ink-3); font-size: 12px; }
+    footer .wrap { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 18px; padding-bottom: 24px; }
+
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    @media (max-width: 640px) {
+      .wrap { padding: 0 16px; }
+      .hero { padding: 22px 0 14px; }
+      .hero-number strong { font-size: 40px; }
+      .hero-number span { font-size: 16px; }
+      .stats { width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
+      .stat { min-width: 0; padding: 8px 10px; }
+      .stat b { font-size: 18px; }
+      .grid { grid-template-columns: minmax(0, 1fr); }
+      .filters { position: static; }
+      .gh-label { display: none; }
+      .filter-row.toggles { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; }
+      .filter-row.toggles::-webkit-scrollbar { display: none; }
+      .filter-row.toggles > * { flex: none; }
+      .filter-row.toggles .spacer { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   </style>
 </head>
-<body class="bg-[#0b0f17] text-white min-h-screen flex flex-col antialiased selection:bg-pink-500/20 selection:text-pink-300">
-
-  <!-- Header -->
-  <header class="sticky top-0 z-50 border-b border-white/[0.08] bg-[#0b0f17]/85 backdrop-blur-md">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-      
-      <!-- Brand & Status -->
-      <div class="flex items-center gap-3">
-        <span class="inline-flex shrink-0 rounded-full border border-pink-500/20 bg-pink-500/10 p-2 text-pink-400 shadow-[0_0_12px_rgba(236,72,153,0.15)]">
-          <svg class="size-5 stroke-current fill-none" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="10"></circle>
-            <circle cx="12" cy="12" r="4"></circle>
-            <line x1="4.93" y1="4.93" x2="9.17" y2="9.17"></line>
-            <line x1="14.83" y1="14.83" x2="19.07" y2="19.07"></line>
-            <line x1="14.83" y1="9.17" x2="19.07" y2="4.93"></line>
-            <line x1="4.93" y1="19.07" x2="9.17" y2="14.83"></line>
-          </svg>
-        </span>
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-base font-semibold text-white tracking-tight">CNCF, ASWF &amp; OSS Issue Tracker</h1>
-            <span id="badge-total" class="inline-flex items-center rounded-full border border-pink-500/20 bg-pink-500/10 px-2 py-0.5 text-[10px] font-medium text-pink-400 font-mono tabular-nums">
-              0 Active
-            </span>
-          </div>
-          <p class="text-xs text-gray-400 tracking-tight">Active discussions • Unassigned • No open pull requests</p>
-        </div>
-      </div>
-
-      <!-- Search & External Link -->
-      <div class="flex items-center gap-3 w-full md:w-auto">
-        <div class="relative flex-1 md:w-72">
-          <svg class="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none stroke-current fill-none" viewBox="0 0 24 24" stroke-width="1.75">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input
-            id="search-input"
-            type="text"
-            placeholder="Search issues, repos, labels, stacks..."
-            autocomplete="off"
-            class="w-full rounded-lg bg-white/[0.03] hover:bg-white/[0.05] focus:bg-white/[0.07] pl-9 pr-8 py-1.5 text-xs text-white placeholder-gray-500 border border-white/[0.08] focus:border-pink-400/60 focus:ring-2 focus:ring-pink-500/20 focus-visible:outline-none transition-[border-color,box-shadow,background-color] duration-150 ease-out tracking-tight"
-          />
-          <button id="clear-search" aria-label="Clear search" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 size-4.5 flex items-center justify-center rounded text-gray-400 hover:text-white hover:bg-white/10 active:scale-[0.96] transition-[color,background-color,transform] duration-150 ease-out text-xs font-mono">✕</button>
-        </div>
-
-        <a
-          href="https://github.com/aryanpatel99/oss-ssue-tracker"
-          target="_blank"
-          rel="noreferrer"
-          class="shrink-0 inline-flex items-center gap-1.5 text-xs font-mono text-gray-300 hover:text-white transition-[color,background-color,border-color,transform] duration-150 ease-out border border-white/[0.08] hover:border-white/[0.2] rounded-lg ps-2 pe-2.5 py-1.5 bg-white/[0.03] hover:bg-white/[0.06] active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          <svg class="size-3.5 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-          GitHub
+<body>
+  <header class="topbar">
+    <div class="wrap">
+      <div class="brand"><img src="favicon.svg" alt="" width="24" height="24">Open Source Issue Tracker</div>
+      <div class="top-actions">
+        <button type="button" class="icon-btn square" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">
+          <svg class="icon theme-light-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          <svg class="icon theme-dark-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-2.93 1.41-1.41m11.32-11.32 1.41-1.41M2 12h2m16 0h2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41"/></svg>
+        </button>
+        <a class="icon-btn" href="https://github.com/aryanpatel99/oss-ssue-tracker" target="_blank" rel="noreferrer">
+          <svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>
+          <span class="gh-label">GitHub</span>
         </a>
       </div>
     </div>
   </header>
 
-  <!-- Main Container -->
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex-1 w-full flex flex-col gap-5">
-    
-    <!-- Controls Bar: Concentric Segmented Control + Quick Filter Pills -->
-    <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
-      
-      <!-- Source Segmented Control: outer rounded-xl (12px), p-1 (4px), inner rounded-lg (8px) = concentric (8 + 4 = 12) -->
-      <div class="inline-flex items-center rounded-xl bg-white/[0.03] p-1 border border-white/[0.08] text-xs font-medium self-start shadow-inner">
-        <button
-          type="button"
-          data-source="ALL"
-          class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-white bg-white/[0.08] shadow-sm border border-white/[0.08] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-pink-400/50"
-        >
-          All <span id="count-all" class="ml-1 text-[10px] font-mono tabular-nums text-gray-300">0</span>
-        </button>
-        <button
-          type="button"
-          data-source="CNCF"
-          class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-gray-400 hover:text-white hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/50"
-        >
-          CNCF <span id="count-cncf" class="ml-1 text-[10px] font-mono tabular-nums text-gray-500">0</span>
-        </button>
-        <button
-          type="button"
-          data-source="ASWF"
-          class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-gray-400 hover:text-white hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/50"
-        >
-          ASWF <span id="count-aswf" class="ml-1 text-[10px] font-mono tabular-nums text-gray-500">0</span>
-        </button>
-        <button
-          type="button"
-          data-source="LFX"
-          class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-gray-400 hover:text-white hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-purple-400/50"
-        >
-          LFX <span id="count-lfx" class="ml-1 text-[10px] font-mono tabular-nums text-gray-500">0</span>
-        </button>
-        <button
-          type="button"
-          data-source="NST"
-          class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-gray-400 hover:text-white hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-teal-400/50"
-        >
-          NST <span id="count-nst" class="ml-1 text-[10px] font-mono tabular-nums text-gray-500">0</span>
-        </button>
-        <button
-          type="button"
-          data-source="GSOC"
-          class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-gray-400 hover:text-white hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-400/50"
-        >
-          GSoC <span id="count-gsoc" class="ml-1 text-[10px] font-mono tabular-nums text-gray-500">0</span>
-        </button>
-        <button
-          type="button"
-          data-source="STARTUP"
-          class="filter-source-btn rounded-lg px-3 py-1 transition-[color,background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.96] text-gray-400 hover:text-white hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-pink-400/50"
-        >
-          Startups <span id="count-startup" class="ml-1 text-[10px] font-mono tabular-nums text-gray-500">0</span>
-        </button>
+  <section class="hero">
+    <div class="wrap hero-row">
+      <div>
+        <p class="hero-kicker">Unassigned · no linked pull request · still open</p>
+        <p class="hero-number"><strong id="total-count">0</strong><span>issues you can pick up</span></p>
+        <p class="hero-sub">From CNCF, ASWF, LFX Mentorship, GSoC organisations, orgs where NST students contribute, and open-source startups.</p>
       </div>
-
-      <!-- Quick Filter Pills: tactile active:scale-[0.96] with exact transition properties -->
-      <div class="flex items-center gap-1.5 flex-wrap">
-        <span class="text-xs text-gray-500 font-mono mr-1 hidden sm:inline">Tags:</span>
-        <button
-          type="button"
-          data-tag="good first"
-          class="filter-tag-btn text-[11px] font-mono rounded-full px-2.5 py-0.5 border border-white/[0.08] bg-white/[0.03] text-gray-400 hover:text-gray-200 hover:border-white/[0.15] hover:bg-white/[0.06] transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          good first issue
-        </button>
-        <button
-          type="button"
-          data-tag="help wanted"
-          class="filter-tag-btn text-[11px] font-mono rounded-full px-2.5 py-0.5 border border-white/[0.08] bg-white/[0.03] text-gray-400 hover:text-gray-200 hover:border-white/[0.15] hover:bg-white/[0.06] transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          help wanted
-        </button>
-        <button
-          type="button"
-          data-tag="bug"
-          class="filter-tag-btn text-[11px] font-mono rounded-full px-2.5 py-0.5 border border-white/[0.08] bg-white/[0.03] text-gray-400 hover:text-gray-200 hover:border-white/[0.15] hover:bg-white/[0.06] transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          bug
-        </button>
-        <button
-          type="button"
-          data-tag="enhancement"
-          class="filter-tag-btn text-[11px] font-mono rounded-full px-2.5 py-0.5 border border-white/[0.08] bg-white/[0.03] text-gray-400 hover:text-gray-200 hover:border-white/[0.15] hover:bg-white/[0.06] transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          enhancement
-        </button>
-        <button
-          type="button"
-          data-tag="Go"
-          class="filter-tag-btn text-[11px] font-mono rounded-full px-2.5 py-0.5 border border-white/[0.08] bg-white/[0.03] text-gray-400 hover:text-gray-200 hover:border-white/[0.15] hover:bg-white/[0.06] transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          Go
-        </button>
-        <button
-          type="button"
-          data-tag="C++"
-          class="filter-tag-btn text-[11px] font-mono rounded-full px-2.5 py-0.5 border border-white/[0.08] bg-white/[0.03] text-gray-400 hover:text-gray-200 hover:border-white/[0.15] hover:bg-white/[0.06] transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          C++
-        </button>
-        <button
-          type="button"
-          data-tag="Python"
-          class="filter-tag-btn text-[11px] font-mono rounded-full px-2.5 py-0.5 border border-white/[0.08] bg-white/[0.03] text-gray-400 hover:text-gray-200 hover:border-white/[0.15] hover:bg-white/[0.06] transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          Python
-        </button>
-        <button
-          type="button"
-          data-tag="TypeScript"
-          class="filter-tag-btn text-[11px] font-mono rounded-full px-2.5 py-0.5 border border-white/[0.08] bg-white/[0.03] text-gray-400 hover:text-gray-200 hover:border-white/[0.15] hover:bg-white/[0.06] transition-[color,background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-        >
-          TypeScript
-        </button>
+      <div class="stats">
+        <button type="button" class="stat new" data-stat="new" aria-pressed="false"><b id="stat-new">0</b><small>New in 24h</small></button>
+        <button type="button" class="stat good" data-stat="good" aria-pressed="false"><b id="stat-good">0</b><small>Good first issues</small></button>
+        <button type="button" class="stat nst" data-stat="nst" aria-pressed="false"><b id="stat-nst">0</b><small>NST students active</small></button>
       </div>
     </div>
+  </section>
 
-    <!-- Active State & Status Summary -->
-    <div class="flex items-center justify-between text-xs text-gray-400">
-      <div class="flex items-center gap-2">
-        <span>Showing <strong id="visible-count" class="text-white font-mono tabular-nums">0</strong> issues</span>
-        <span class="text-gray-600">•</span>
-        <span id="active-filter-label" class="text-gray-400 font-medium">All sources</span>
+  <div class="filters">
+    <div class="wrap">
+      <div class="filter-row">
+        <div class="seg" role="group" aria-label="Source">
+          __SOURCE_BUTTONS__
+        </div>
+        <label class="search">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="search-input" type="search" placeholder="Search title, repo, label or language" autocomplete="off" aria-label="Search issues">
+          <button type="button" class="clear" id="clear-search" aria-label="Clear search">&#x2715;</button>
+        </label>
       </div>
-      <div class="text-[11px] text-gray-500 font-mono tabular-nums">
-        Last updated: <span class="text-gray-400">{last_updated}</span>
+      <div class="filter-row toggles">
+        <button type="button" class="chip-toggle" data-toggle="new" aria-pressed="false">New in 24h</button>
+        <button type="button" class="chip-toggle" data-toggle="good" aria-pressed="false">Good first issue</button>
+        <button type="button" class="chip-toggle" data-toggle="help" aria-pressed="false">Help wanted</button>
+        <button type="button" class="chip-toggle" data-toggle="nst" aria-pressed="false">NST students active</button>
+        <span class="spacer"></span>
+        <select class="select" id="language-select" aria-label="Language"><option value="">All languages</option></select>
+        <select class="select" id="sort-select" aria-label="Sort">
+          <option value="newest">Newest first</option>
+          <option value="discussed">Most discussed</option>
+          <option value="quiet">Fewest comments</option>
+          <option value="nst">Most NST students</option>
+        </select>
       </div>
     </div>
+  </div>
 
-    <!-- Cards Grid -->
-    <div id="cards-container" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-      <!-- Generated via JavaScript -->
+  <main class="wrap">
+    <div class="results-head">
+      <span>Showing <strong id="visible-count">0</strong> <span id="active-filter-label">from all sources</span></span>
+      <button type="button" class="link-btn" id="reset-filters" hidden>Clear filters</button>
     </div>
-
-    <!-- Empty State -->
-    <div id="empty-state" class="hidden py-16 text-center rounded-2xl border border-dashed border-white/[0.08] bg-white/[0.01] my-4">
-      <div class="inline-flex rounded-full border border-pink-500/20 bg-pink-500/10 p-3 mb-3 text-pink-400 shadow-[0_0_16px_rgba(236,72,153,0.15)]">
-        <svg class="size-6 stroke-current fill-none" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="10"></circle>
-          <line x1="12" y1="8" x2="12" y2="12"></line>
-          <line x1="12" y1="16" x2="12.01" y2="16"></line>
-        </svg>
-      </div>
-      <h3 class="text-sm font-semibold text-white tracking-tight mb-1">No matching issues found</h3>
-      <p class="text-xs text-gray-400 max-w-sm mx-auto mb-4 tracking-tight">Try clearing your search query or selecting a different source/tag filter.</p>
-      <button
-        id="reset-filters"
-        type="button"
-        class="inline-flex items-center text-xs font-mono font-medium text-pink-300 border border-pink-400/30 bg-pink-500/10 px-3.5 py-1.5 rounded-lg hover:bg-pink-500/20 transition-[background-color,border-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500/50"
-      >
-        Reset filters
-      </button>
-    </div>
-
+    <div class="grid" id="cards-container"></div>
+    <div class="empty" id="empty-state"><b>No issues match these filters</b>Try another source, or clear the search.</div>
+    <div class="more-wrap" id="more-wrap" hidden><button type="button" class="icon-btn" id="show-more">Show more</button></div>
   </main>
 
-  <!-- Footer -->
-  <footer class="border-t border-white/[0.08] bg-[#0b0f17] py-6 mt-12 text-xs text-gray-500">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2">
-      <p class="tracking-tight">
-        Automatically aggregated from CNCF &amp; ASWF Clotributor &amp; GitHub GraphQL / Search APIs.
-      </p>
-      <p class="font-mono text-[11px] text-gray-400">
-        Updated automatically via GitHub Actions
-      </p>
+  <footer>
+    <div class="wrap">
+      <span>Data from Clotributor, the GitHub Search API, LFX Mentorship and the NST Opensource Tracker.</span>
+      <span>Updated <span class="mono">__LAST_UPDATED__</span> · refreshed by GitHub Actions</span>
     </div>
   </footer>
 
-  <!-- Raw Issues Data Injection -->
-  <script id="issues-data" type="application/json">
-{json_data}
-  </script>
-
-  <!-- Client-Side Engine -->
+  <script id="issues-data" type="application/json">__ISSUES_JSON__</script>
   <script>
-    (function () {{
-      const rawDataElement = document.getElementById('issues-data');
-      let issues = [];
-      try {{
-        issues = JSON.parse(rawDataElement.textContent || '[]');
-      }} catch (e) {{
-        console.error('Failed to parse issues data:', e);
-      }}
+  (function () {
+    'use strict';
+    var PAGE = 60;
+    var DAY = 864e5;
+    var NOW = Date.now();
+    var SOURCE_NAMES = { CNCF: 'CNCF', ASWF: 'ASWF', LFX: 'LFX', GSOC: 'GSoC', NST: 'NST org', STARTUP: 'Startup' };
+    var SOURCE_TOKENS = { CNCF: 'cncf', ASWF: 'aswf', LFX: 'lfx', GSOC: 'gsoc', NST: 'nst', STARTUP: 'startup' };
+    var GOOD = /good[\s-]*first|beginner|starter|easy|newcomer|first[\s-]*timers?/i;
+    var HELP = /help[\s-]*wanted|up[\s-]*for[\s-]*grabs/i;
 
-      // State
-      let currentSource = 'ALL';
-      let selectedTag = '';
-      let searchQuery = '';
+    var issues = [];
+    try { issues = JSON.parse(document.getElementById('issues-data').textContent || '[]'); } catch (e) { issues = []; }
 
-      // Elements
-      const container = document.getElementById('cards-container');
-      const emptyState = document.getElementById('empty-state');
-      const searchInput = document.getElementById('search-input');
-      const clearSearchBtn = document.getElementById('clear-search');
-      const resetFiltersBtn = document.getElementById('reset-filters');
-      const visibleCountEl = document.getElementById('visible-count');
-      const badgeTotalEl = document.getElementById('badge-total');
-      const countAllEl = document.getElementById('count-all');
-      const countCncfEl = document.getElementById('count-cncf');
-      const countAsfwEl = document.getElementById('count-aswf');
-      const countLfxEl = document.getElementById('count-lfx');
-      const countGsocEl = document.getElementById('count-gsoc');
-      const countNstEl = document.getElementById('count-nst');
-      const countStartupEl = document.getElementById('count-startup');
-      const activeFilterLabel = document.getElementById('active-filter-label');
-      const sourceButtons = document.querySelectorAll('.filter-source-btn');
-      const tagButtons = document.querySelectorAll('.filter-tag-btn');
+    issues.forEach(function (it) {
+      it._src = String(it.source || 'STARTUP').toUpperCase();
+      // Drop labels that only differ by spacing/punctuation ("good first issue" vs "good-first-issue").
+      var seenLabel = {};
+      it._labels = (Array.isArray(it.labels) ? it.labels.map(String) : []).filter(function (l) {
+        var k = l.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (!k || seenLabel[k]) return false; seenLabel[k] = true; return true;
+      });
+      it._time = Date.parse(it.created_at || '') || 0;
+      it._new = it._time > 0 && NOW - it._time < DAY;
+      it._good = it._labels.some(function (l) { return GOOD.test(l); });
+      it._help = it._labels.some(function (l) { return HELP.test(l); });
+      it._nst = Number(it.nst_contributors) || 0;
+      it._lang = String(it.language || '').split('/')[0].trim();
+      it._text = [it.title, it.repo, it.language, it.number, it.company].concat(it._labels).join(' ').toLowerCase();
+    });
 
-      // Initialize counters
-      const totalCount = issues.length;
-      const cncfCount = issues.filter(i => (i.source || '').toUpperCase() === 'CNCF').length;
-      const aswfCount = issues.filter(i => (i.source || '').toUpperCase() === 'ASWF').length;
-      const lfxCount = issues.filter(i => (i.source || '').toUpperCase() === 'LFX').length;
-      const gsocCount = issues.filter(i => (i.source || '').toUpperCase() === 'GSOC').length;
-      const nstCount = issues.filter(i => (i.source || '').toUpperCase() === 'NST').length;
-      const startupCount = issues.filter(i => (i.source || '').toUpperCase() === 'STARTUP').length;
+    var $ = function (id) { return document.getElementById(id); };
+    var state = { source: 'ALL', q: '', toggles: {}, lang: '', sort: 'newest', shown: PAGE };
 
-      badgeTotalEl.textContent = `${{totalCount}} Active`;
-      countAllEl.textContent = totalCount;
-      countCncfEl.textContent = cncfCount;
-      if (countAsfwEl) countAsfwEl.textContent = aswfCount;
-      if (countLfxEl) countLfxEl.textContent = lfxCount;
-      if (countGsocEl) countGsocEl.textContent = gsocCount;
-      if (countNstEl) countNstEl.textContent = nstCount;
-      countStartupEl.textContent = startupCount;
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function ago(t) {
+      if (!t) return '';
+      var m = Math.max(0, Math.round((NOW - t) / 6e4));
+      if (m < 60) return m + 'm ago';
+      var h = Math.round(m / 60); if (h < 24) return h + 'h ago';
+      var d = Math.round(h / 24); if (d < 30) return d + 'd ago';
+      return Math.round(d / 30) + 'mo ago';
+    }
+    var ICON_COMMENT = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/></svg>';
+    var ICON_CODE = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg>';
+    var ICON_PEOPLE = '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
 
-      function escapeHtml(str) {{
-        if (!str) return '';
-        return String(str)
-          .replace(/&/g, '&amp;')
-          .replace(/</g, '&lt;')
-          .replace(/>/g, '&gt;')
-          .replace(/"/g, '&quot;')
-          .replace(/'/g, '&#039;');
-      }}
+    // Counts and stats
+    var counts = { ALL: issues.length };
+    issues.forEach(function (it) { counts[it._src] = (counts[it._src] || 0) + 1; });
+    Object.keys(SOURCE_NAMES).concat('ALL').forEach(function (k) {
+      var el = $('count-' + k.toLowerCase()); if (el) el.textContent = counts[k] || 0;
+    });
+    document.querySelectorAll('.seg-btn').forEach(function (b) {
+      var k = b.dataset.source; if (k !== 'ALL' && !counts[k]) b.hidden = true;
+    });
+    $('total-count').textContent = issues.length.toLocaleString();
+    $('stat-new').textContent = issues.filter(function (i) { return i._new; }).length;
+    $('stat-good').textContent = issues.filter(function (i) { return i._good; }).length;
+    $('stat-nst').textContent = issues.filter(function (i) { return i._nst > 0; }).length;
 
-      function renderCards(filteredIssues) {{
-        visibleCountEl.textContent = filteredIssues.length;
+    // Language options, most common first
+    var langCount = {};
+    issues.forEach(function (it) { if (it._lang && it._lang !== 'Multi' && it._lang !== 'Unknown') langCount[it._lang] = (langCount[it._lang] || 0) + 1; });
+    Object.keys(langCount).sort(function (a, b) { return langCount[b] - langCount[a]; }).slice(0, 25).forEach(function (l) {
+      var o = document.createElement('option'); o.value = l; o.textContent = l + ' (' + langCount[l] + ')'; $('language-select').appendChild(o);
+    });
 
-        if (filteredIssues.length === 0) {{
-          container.innerHTML = '';
-          emptyState.classList.remove('hidden');
-          return;
-        }}
+    function rank(l) { return GOOD.test(l) ? 0 : HELP.test(l) ? 1 : 2; }
 
-        emptyState.classList.add('hidden');
+    function card(it) {
+      var src = it._src, token = SOURCE_TOKENS[src] || 'startup';
+      var repo = it.repo || '';
+      var owner = repo.split('/')[0];
+      var url = it.url || ('https://github.com/' + repo + '/issues/' + it.number);
+      var labels = it._labels.slice().sort(function (a, b) { return rank(a) - rank(b); });
+      var shown = labels.slice(0, 3).map(function (l) {
+        var cls = ['good', 'help', ''][rank(l)];
+        return '<span class="label ' + cls + '" title="' + esc(l) + '">' + esc(l) + '</span>';
+      }).join('');
+      if (labels.length > 3) shown += '<span class="label more">+' + (labels.length - 3) + '</span>';
+      var comments = Number(it.comments) || 0;
+      return '<article class="card">' +
+        '<div class="card-top">' +
+          '<span class="src"><span class="dot dot-' + token + '"></span>' + esc(SOURCE_NAMES[src] || src) + '</span>' +
+          '<a class="repo" href="https://github.com/' + esc(repo) + '" target="_blank" rel="noreferrer">' +
+            (owner ? '<img src="https://github.com/' + esc(owner) + '.png?size=32" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '') +
+            '<span>' + esc(repo) + '</span></a>' +
+          (it._new ? '<span class="badge-new">NEW</span>' : '') +
+          '<time class="time" datetime="' + esc(it.created_at || '') + '">' + ago(it._time) + '</time>' +
+        '</div>' +
+        '<a class="title" href="' + esc(url) + '" target="_blank" rel="noreferrer"><span class="num">#' + esc(it.number) + '</span>' + esc(it.title) + '</a>' +
+        '<div class="labels">' + shown + '</div>' +
+        '<div class="card-foot">' +
+          (it._lang && it._lang !== 'Multi' && it._lang !== 'Unknown' ? '<span class="meta">' + ICON_CODE + esc(it._lang) + '</span>' : '') +
+          '<span class="meta' + (comments >= 3 ? ' hot' : '') + '" title="' + comments + ' comments">' + ICON_COMMENT + comments + '</span>' +
+          (it._nst ? '<span class="meta nst" title="NST students with merged PRs in this org">' + ICON_PEOPLE + it._nst + ' NST student' + (it._nst === 1 ? '' : 's') + '</span>' : '') +
+        '</div>' +
+      '</article>';
+    }
 
-        const cardsHtml = filteredIssues.map((issue, index) => {{
-          const srcUpper = (issue.source || '').toUpperCase();
-          const isCncf = srcUpper === 'CNCF';
-          const isAswf = srcUpper === 'ASWF';
-          const isLfx = srcUpper === 'LFX';
-          const isGsoc = srcUpper === 'GSOC';
-          const isNst = srcUpper === 'NST';
-          let sourceLabel = 'Startup';
-          let badgeClasses = 'border-pink-400/20 bg-pink-500/10 text-pink-300';
-          let dotClasses = 'bg-pink-400';
-          let cardHoverBorder = 'hover:border-pink-500/30';
-          let cardHoverGlow = 'hover:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.4),0_0_0_1px_rgba(236,72,153,0.15)]';
-          let titleHover = 'group-hover:text-pink-300';
+    function filtered() {
+      var q = state.q.trim().toLowerCase(), t = state.toggles;
+      var out = issues.filter(function (it) {
+        if (state.source !== 'ALL' && it._src !== state.source) return false;
+        if (t.new && !it._new) return false;
+        if (t.good && !it._good) return false;
+        if (t.help && !it._help) return false;
+        if (t.nst && !it._nst) return false;
+        if (state.lang && it._lang !== state.lang) return false;
+        if (q && it._text.indexOf(q) === -1) return false;
+        return true;
+      });
+      var by = {
+        newest: function (a, b) { return b._time - a._time; },
+        discussed: function (a, b) { return (b.comments || 0) - (a.comments || 0) || b._time - a._time; },
+        quiet: function (a, b) { return (a.comments || 0) - (b.comments || 0) || b._time - a._time; },
+        nst: function (a, b) { return b._nst - a._nst || b._time - a._time; }
+      }[state.sort];
+      return out.sort(by);
+    }
 
-          if (isCncf) {{
-            sourceLabel = 'CNCF';
-            badgeClasses = 'border-sky-400/20 bg-sky-500/10 text-sky-300';
-            dotClasses = 'bg-sky-400';
-            cardHoverBorder = 'hover:border-sky-500/30';
-            cardHoverGlow = 'hover:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.4),0_0_0_1px_rgba(56,189,248,0.15)]';
-            titleHover = 'group-hover:text-sky-300';
-          }} else if (isAswf) {{
-            sourceLabel = 'ASWF';
-            badgeClasses = 'border-emerald-400/20 bg-emerald-500/10 text-emerald-300';
-            dotClasses = 'bg-emerald-400';
-            cardHoverBorder = 'hover:border-emerald-500/30';
-            cardHoverGlow = 'hover:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.4),0_0_0_1px_rgba(52,211,153,0.15)]';
-            titleHover = 'group-hover:text-emerald-300';
-          }} else if (isLfx) {{
-            sourceLabel = 'LFX';
-            badgeClasses = 'border-purple-400/20 bg-purple-500/10 text-purple-300';
-            dotClasses = 'bg-purple-400';
-            cardHoverBorder = 'hover:border-purple-500/30';
-            cardHoverGlow = 'hover:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.4),0_0_0_1px_rgba(168,85,247,0.15)]';
-            titleHover = 'group-hover:text-purple-300';
-          }} else if (isGsoc) {{
-            sourceLabel = 'GSoC';
-            badgeClasses = 'border-amber-400/20 bg-amber-500/10 text-amber-300';
-            dotClasses = 'bg-amber-400';
-            cardHoverBorder = 'hover:border-amber-500/30';
-            cardHoverGlow = 'hover:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.4),0_0_0_1px_rgba(245,158,11,0.15)]';
-            titleHover = 'group-hover:text-amber-300';
-          }} else if (isNst) {{
-            sourceLabel = 'NST';
-            badgeClasses = 'border-teal-400/20 bg-teal-500/10 text-teal-300';
-            dotClasses = 'bg-teal-400';
-            cardHoverBorder = 'hover:border-teal-500/30';
-            cardHoverGlow = 'hover:shadow-[0_8px_24px_-4px_rgba(0,0,0,0.4),0_0_0_1px_rgba(45,212,191,0.15)]';
-            titleHover = 'group-hover:text-teal-300';
-          }}
+    function render() {
+      var list = filtered();
+      var page = list.slice(0, state.shown);
+      $('cards-container').innerHTML = page.map(card).join('');
+      $('visible-count').textContent = list.length.toLocaleString();
+      $('empty-state').style.display = list.length ? 'none' : 'block';
+      $('more-wrap').hidden = list.length <= state.shown;
+      $('show-more').textContent = 'Show more (' + (list.length - page.length) + ' left)';
 
-          const repo = issue.repo || '';
-          const repoUrl = issue.repo_url || `https://github.com/${{repo}}`;
-          const title = issue.title || '';
-          const number = issue.number || 0;
-          const url = issue.url || `https://github.com/${{repo}}/issues/${{number}}`;
-          const stack = issue.language || '';
-          const opened = issue.opened || '';
-          const comments = issue.comments !== undefined ? issue.comments : 0;
-          const labels = Array.isArray(issue.labels) ? issue.labels : [];
-          const owner = repo ? repo.split('/')[0] : '';
-          const avatarUrl = owner ? `https://github.com/${{owner}}.png?size=40` : '';
+      var parts = [];
+      if (state.source !== 'ALL') parts.push(SOURCE_NAMES[state.source] || state.source);
+      var names = { new: 'new in 24h', good: 'good first issue', help: 'help wanted', nst: 'NST students active' };
+      Object.keys(state.toggles).forEach(function (k) { if (state.toggles[k]) parts.push(names[k]); });
+      if (state.lang) parts.push(state.lang);
+      if (state.q.trim()) parts.push('"' + state.q.trim() + '"');
+      $('active-filter-label').textContent = parts.length ? '· ' + parts.join(' · ') : 'from all sources';
+      $('reset-filters').hidden = !parts.length;
+      document.querySelectorAll('.stat').forEach(function (s) { s.setAttribute('aria-pressed', state.toggles[s.dataset.stat] ? 'true' : 'false'); });
+      document.querySelectorAll('.chip-toggle').forEach(function (c) { c.setAttribute('aria-pressed', state.toggles[c.dataset.toggle] ? 'true' : 'false'); });
+    }
 
-          // Staggered enter sequence capped at 300ms
-          const staggerDelay = Math.min(index * 25, 300);
+    function update(fn) { fn(); state.shown = PAGE; render(); }
 
-          // Format labels (max 3, +N if more)
-          const displayedLabels = labels.slice(0, 3);
-          const extraLabelsCount = labels.length > 3 ? labels.length - 3 : 0;
+    document.querySelectorAll('.seg-btn').forEach(function (b) {
+      b.addEventListener('click', function () {
+        update(function () { state.source = b.dataset.source; });
+        document.querySelectorAll('.seg-btn').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+      });
+    });
+    function toggle(key) { update(function () { state.toggles[key] = !state.toggles[key]; }); }
+    document.querySelectorAll('.chip-toggle').forEach(function (c) { c.addEventListener('click', function () { toggle(c.dataset.toggle); }); });
+    document.querySelectorAll('.stat').forEach(function (s) { s.addEventListener('click', function () { toggle(s.dataset.stat); }); });
+    $('search-input').addEventListener('input', function (e) {
+      $('clear-search').style.display = e.target.value ? 'block' : 'none';
+      update(function () { state.q = e.target.value; });
+    });
+    $('clear-search').addEventListener('click', function () {
+      $('search-input').value = ''; $('clear-search').style.display = 'none';
+      update(function () { state.q = ''; }); $('search-input').focus();
+    });
+    $('language-select').addEventListener('change', function (e) { update(function () { state.lang = e.target.value; }); });
+    $('sort-select').addEventListener('change', function (e) { update(function () { state.sort = e.target.value; }); });
+    $('show-more').addEventListener('click', function () { state.shown += PAGE; render(); });
+    $('reset-filters').addEventListener('click', function () {
+      update(function () { state.source = 'ALL'; state.q = ''; state.toggles = {}; state.lang = ''; });
+      $('search-input').value = ''; $('clear-search').style.display = 'none'; $('language-select').value = '';
+      document.querySelectorAll('.seg-btn').forEach(function (x) { x.setAttribute('aria-pressed', x.dataset.source === 'ALL' ? 'true' : 'false'); });
+    });
+    $('theme-toggle').addEventListener('click', function () {
+      var dark = document.documentElement.dataset.theme !== 'dark';
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch (e) {}
+    });
 
-          const labelsHtml = displayedLabels.map(label => `
-            <span class="inline-block rounded-md bg-white/[0.04] border border-white/[0.07] px-1.5 py-0.5 text-[10px] text-gray-300 font-mono tracking-tight truncate max-w-[125px]">
-              ${{escapeHtml(label)}}
-            </span>
-          `).join('') + (extraLabelsCount > 0 ? `
-            <span class="inline-block rounded-md bg-white/[0.04] border border-white/[0.07] px-1 py-0.5 text-[10px] text-gray-400 font-mono tabular-nums">
-              +${{extraLabelsCount}}
-            </span>
-          ` : '');
-
-          return `
-            <div
-              style="--stagger-delay: ${{staggerDelay}}ms;"
-              class="group flex flex-col justify-between rounded-xl bg-[#111622]/90 hover:bg-[#141b2b] p-4 border border-white/[0.07] ${{cardHoverBorder}} shadow-[0_2px_8px_rgba(0,0,0,0.25)] ${{cardHoverGlow}} transition-[border-color,box-shadow,background-color,transform] duration-150 ease-out gap-3 card-enter"
-            >
-              
-              <!-- Top Row: Source badge, Repo avatar & name, Opened time -->
-              <div class="flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2 min-w-0">
-                  <span class="inline-flex shrink-0 items-center rounded-full border ${{badgeClasses}} px-2 py-0.5 text-[10px] font-medium tracking-tight font-mono">
-                    <span class="size-1.5 rounded-full ${{dotClasses}} mr-1.5 shrink-0"></span>
-                    ${{sourceLabel}}
-                  </span>
-                  <div class="flex items-center gap-1.5 truncate">
-                    ${{avatarUrl ? `<img src="${{avatarUrl}}" alt="${{escapeHtml(owner)}}" loading="lazy" class="size-3.5 rounded-full shrink-0 outline outline-1 -outline-offset-1 outline-white/10 bg-white/5" onerror="this.style.display='none'">` : ''}}
-                    <a
-                      href="${{escapeHtml(repoUrl)}}"
-                      target="_blank"
-                      rel="noreferrer"
-                      class="truncate font-mono text-xs text-gray-300 hover:text-white transition-colors duration-150 tracking-tight"
-                      title="${{escapeHtml(repo)}}"
-                    >
-                      ${{escapeHtml(repo)}}
-                    </a>
-                  </div>
-                </div>
-                <time class="shrink-0 text-[11px] text-gray-400 font-mono tabular-nums" title="Opened ${{escapeHtml(opened)}}">${{escapeHtml(opened)}}</time>
-              </div>
-
-              <!-- Issue Title & Link -->
-              <div class="my-0.5">
-                <a
-                  href="${{escapeHtml(url)}}"
-                  target="_blank"
-                  rel="noreferrer"
-                  class="font-medium text-sm text-gray-100 ${{titleHover}} transition-colors duration-150 leading-snug tracking-tight line-clamp-2 block"
-                  title="${{escapeHtml(title)}}"
-                >
-                  <span class="text-gray-400 font-normal mr-1 font-mono text-xs tabular-nums">#${{number}}</span>${{escapeHtml(title)}}
-                </a>
-              </div>
-
-              <!-- Bottom Row: Labels, Language Stack, Comments -->
-              <div class="flex items-center justify-between gap-2 pt-2.5 border-t border-white/[0.06] text-xs mt-auto">
-                <div class="flex items-center gap-1 overflow-hidden flex-wrap max-h-6">
-                  ${{labelsHtml || '<span class="text-[10px] text-gray-600 font-mono">-</span>'}}
-                </div>
-
-                <div class="flex items-center gap-2.5 shrink-0 font-mono text-[11px]">
-                  ${{stack ? `<span class="text-gray-400">${{escapeHtml(stack)}}</span>` : ''}}
-                  <span class="inline-flex items-center gap-1 text-gray-400 tabular-nums" title="${{comments}} comment${{comments === 1 ? '' : 's'}}">
-                    <svg class="size-3.5 stroke-current text-gray-400 fill-none" viewBox="0 0 24 24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
-                    </svg>
-                    ${{comments > 0 ? comments : '-'}}
-                  </span>
-                </div>
-              </div>
-
-            </div>
-          `;
-        }}).join('');
-
-        container.innerHTML = cardsHtml;
-      }}
-
-      function applyFilters() {{
-        let filtered = issues;
-
-        // Source Filter
-        if (currentSource !== 'ALL') {{
-          filtered = filtered.filter(item => (item.source || '').toUpperCase() === currentSource.toUpperCase());
-        }}
-
-        // Tag Filter
-        if (selectedTag) {{
-          const tagNorm = selectedTag.toLowerCase().replace(/[-\\s]+/g, '');
-          filtered = filtered.filter(item => {{
-            const labelsMatch = Array.isArray(item.labels) && item.labels.some(l => {{
-              const lNorm = l.toLowerCase().replace(/[-\\s]+/g, '');
-              return lNorm.includes(tagNorm);
-            }});
-            const stackMatch = (item.language || '').toLowerCase().includes(selectedTag.toLowerCase());
-            return labelsMatch || stackMatch;
-          }});
-        }}
-
-        // Search Query Filter
-        if (searchQuery.trim()) {{
-          const q = searchQuery.toLowerCase().trim();
-          filtered = filtered.filter(item => {{
-            const titleMatch = (item.title || '').toLowerCase().includes(q);
-            const repoMatch = (item.repo || '').toLowerCase().includes(q);
-            const stackMatch = (item.language || '').toLowerCase().includes(q);
-            const numMatch = String(item.number || '').includes(q);
-            const labelsMatch = Array.isArray(item.labels) && item.labels.some(l => l.toLowerCase().includes(q));
-            return titleMatch || repoMatch || stackMatch || numMatch || labelsMatch;
-          }});
-        }}
-
-        // Update Label
-        let filterParts = [];
-        if (currentSource !== 'ALL') {{
-          const srcLabels = {{ 'CNCF': 'CNCF', 'ASWF': 'ASWF', 'LFX': 'LFX', 'GSOC': 'GSoC', 'NST': 'NST orgs', 'STARTUP': 'Startups' }};
-          filterParts.push(srcLabels[currentSource] || currentSource);
-        }}
-        if (selectedTag) filterParts.push(`tag: "${{selectedTag}}"`);
-        if (searchQuery.trim()) filterParts.push(`search: "${{searchQuery.trim()}}"`);
-        activeFilterLabel.textContent = filterParts.length > 0 ? filterParts.join(' • ') : 'All sources';
-
-        renderCards(filtered);
-      }}
-
-      // Source Filter Clicks
-      sourceButtons.forEach(btn => {{
-        btn.addEventListener('click', () => {{
-          currentSource = (btn.dataset.source || 'ALL').toUpperCase();
-          sourceButtons.forEach(b => {{
-            b.classList.remove('text-white', 'bg-white/[0.08]', 'shadow-sm', 'border', 'border-white/[0.08]');
-            b.classList.add('text-gray-400');
-          }});
-          btn.classList.remove('text-gray-400');
-          btn.classList.add('text-white', 'bg-white/[0.08]', 'shadow-sm', 'border', 'border-white/[0.08]');
-          applyFilters();
-        }});
-      }});
-
-      // Tag Filter Clicks
-      tagButtons.forEach(btn => {{
-        btn.addEventListener('click', () => {{
-          const tag = btn.dataset.tag;
-          if (selectedTag === tag) {{
-            selectedTag = '';
-            btn.classList.remove('border-pink-400/40', 'text-pink-300', 'bg-pink-500/10', 'shadow-[0_0_12px_rgba(236,72,153,0.15)]');
-            btn.classList.add('border-white/[0.08]', 'bg-white/[0.03]', 'text-gray-400');
-          }} else {{
-            selectedTag = tag;
-            tagButtons.forEach(b => {{
-              b.classList.remove('border-pink-400/40', 'text-pink-300', 'bg-pink-500/10', 'shadow-[0_0_12px_rgba(236,72,153,0.15)]');
-              b.classList.add('border-white/[0.08]', 'bg-white/[0.03]', 'text-gray-400');
-            }});
-            btn.classList.remove('border-white/[0.08]', 'bg-white/[0.03]', 'text-gray-400');
-            btn.classList.add('border-pink-400/40', 'text-pink-300', 'bg-pink-500/10', 'shadow-[0_0_12px_rgba(236,72,153,0.15)]');
-          }}
-          applyFilters();
-        }});
-      }});
-
-      // Search Handling
-      searchInput.addEventListener('input', (e) => {{
-        searchQuery = e.target.value;
-        if (searchQuery.length > 0) {{
-          clearSearchBtn.classList.remove('hidden');
-        }} else {{
-          clearSearchBtn.classList.add('hidden');
-        }}
-        applyFilters();
-      }});
-
-      clearSearchBtn.addEventListener('click', () => {{
-        searchInput.value = '';
-        searchQuery = '';
-        clearSearchBtn.classList.add('hidden');
-        searchInput.focus();
-        applyFilters();
-      }});
-
-      resetFiltersBtn.addEventListener('click', () => {{
-        currentSource = 'ALL';
-        selectedTag = '';
-        searchQuery = '';
-        searchInput.value = '';
-        clearSearchBtn.classList.add('hidden');
-
-        sourceButtons.forEach(b => {{
-          if ((b.dataset.source || '').toUpperCase() === 'ALL') {{
-            b.classList.add('text-white', 'bg-white/[0.08]', 'shadow-sm', 'border', 'border-white/[0.08]');
-            b.classList.remove('text-gray-400');
-          }} else {{
-            b.classList.remove('text-white', 'bg-white/[0.08]', 'shadow-sm', 'border', 'border-white/[0.08]');
-            b.classList.add('text-gray-400');
-          }}
-        }});
-
-        tagButtons.forEach(b => {{
-          b.classList.remove('border-pink-400/40', 'text-pink-300', 'bg-pink-500/10', 'shadow-[0_0_12px_rgba(236,72,153,0.15)]');
-          b.classList.add('border-white/[0.08]', 'bg-white/[0.03]', 'text-gray-400');
-        }});
-
-        applyFilters();
-      }});
-
-      // Initial Render
-      applyFilters();
-    }})();
+    render();
+  })();
   </script>
 </body>
 </html>

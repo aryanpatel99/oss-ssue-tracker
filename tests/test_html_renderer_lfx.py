@@ -30,8 +30,16 @@ class TestHTMLRendererLFX(unittest.TestCase):
         html = generate_html_page(issues)
         self.assertIn('data-source="LFX"', html)
         self.assertIn('id="count-lfx"', html)
-        self.assertIn('text-purple', html)
+        self.assertIn('dot-lfx', html)
         self.assertIn('wasmedge/wasmedge', html)
+
+    def test_page_is_self_contained_light_theme(self):
+        html = generate_html_page([], last_updated="9:00 AM IST")
+        self.assertIn('data-theme="light"', html)
+        self.assertNotIn("cdn.tailwindcss.com", html)
+        self.assertIn('data-source="NST"', html)
+        self.assertIn("9:00 AM IST", html)
+        self.assertNotIn("__ISSUES_JSON__", html)
 
 if __name__ == "__main__":
     unittest.main()
