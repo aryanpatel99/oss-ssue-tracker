@@ -11,6 +11,8 @@ settings:
   max_comments: 6               # Keep upper bound so issue is not already overrun
   require_unassigned: true      # Exclude issues that are already claimed
   require_no_linked_prs: true   # Exclude issues where someone has opened a PR
+  # Minimum comments for CNCF/ASWF/GSoC/LFX issues (good first issues often have 0).
+  foundation_min_comments: 0
   github_search_batch_size: 5   # Repos per GitHub search query
   foundations:                  # Foundations to query via Clotributor
     - id: "cncf"
@@ -30,9 +32,6 @@ target_labels:
   - "beginner"
   - "difficulty/easy"
   - "up-for-grabs"
-  - "bug"
-  - "enhancement"
-  - "documentation"
 
 # CNCF Projects
 cncf_projects:
@@ -469,5 +468,3 @@ lfx_projects:
     language: "Go"
   - repo: "tinkerbell/tink"
     language: "Go"
-  - repo: "cncf/mentoring"
-    language: "Markdown"

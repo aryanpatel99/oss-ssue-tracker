@@ -42,8 +42,13 @@ def generate_html_page(issues: List[Dict[str, Any]], last_updated: str = "") -> 
         except (TypeError, ValueError, OverflowError):
             return datetime.min.replace(tzinfo=timezone.utc)
 
-    json_data = json.dumps(
-        sorted(issues, key=created_at_key, reverse=True), ensure_ascii=False
+    # Escape <, > and & so an issue title like "</script>" cannot close the
+    # data tag and inject HTML; JSON.parse decodes these escapes unchanged.
+    json_data = (
+        json.dumps(sorted(issues, key=created_at_key, reverse=True), ensure_ascii=False)
+        .replace("&", "\\u0026")
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
     )
 
     return f"""<!DOCTYPE html>

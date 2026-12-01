@@ -87,7 +87,7 @@ class TestGitHubClientLFX(unittest.TestCase):
             self.assertEqual(client.search_issues("repo:example/other is:issue"), [])
 
         self.assertEqual(client.session.get.call_count, 4)
-        self.assertEqual(sleep.call_args_list, [call(60), call(120), call(240)])
+        self.assertEqual(sleep.call_args_list, [call(60), call(120), call(120)])
 
     def test_secondary_retry_uses_rate_limit_reset_when_primary_bucket_is_empty(self):
         class Response:

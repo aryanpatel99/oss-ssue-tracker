@@ -13,6 +13,9 @@ class GitHubClient:
 
     BASE_URL = "https://api.github.com"
     MAX_SECONDARY_RETRIES = 3
+    MAX_SECONDARY_DELAY = 120  # seconds; keeps one run from stalling for many minutes
+    PER_PAGE = 100
+    MAX_PAGES = 3
 
     def __init__(self, token: Optional[str] = None):
         self.token = token or os.environ.get("GITHUB_TOKEN")
@@ -51,8 +54,8 @@ class GitHubClient:
             and "secondary rate limit" in response.text.lower()
         )
 
-    @staticmethod
-    def _secondary_retry_delay(response: requests.Response, attempt: int) -> int:
+    @classmethod
+    def _secondary_retry_delay(cls, response: requests.Response, attempt: int) -> int:
         """Calculates GitHub's requested cooldown with exponential backoff."""
         retry_after = response.headers.get("retry-after")
         if retry_after:
@@ -70,10 +73,25 @@ class GitHubClient:
                     base_delay = 60
             else:
                 base_delay = 60
-        return base_delay * (2 ** attempt)
+        return min(base_delay * (2 ** attempt), cls.MAX_SECONDARY_DELAY)
 
-    def search_issues(self, query: str) -> List[Dict[str, Any]]:
-        """Executes a search query against GitHub Search API."""
+    def search_issues(self, query: str, max_pages: Optional[int] = None) -> List[Dict[str, Any]]:
+        """
+        Executes a search query against GitHub Search API, following result
+        pages until they run out or max_pages is reached.
+        """
+        max_pages = max_pages or self.MAX_PAGES
+        results: List[Dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            items = self._search_page(query, page)
+            results.extend(items)
+            if len(items) < self.PER_PAGE:
+                break
+            time.sleep(2)
+        return results
+
+    def _search_page(self, query: str, page: int) -> List[Dict[str, Any]]:
+        """Fetches a single page of search results."""
         if self._secondary_rate_limited:
             logger.warning("Skipping GitHub search because this run is rate limited.")
             return []
@@ -83,7 +101,8 @@ class GitHubClient:
             "q": query,
             "sort": "created",
             "order": "desc",
-            "per_page": 50,
+            "per_page": self.PER_PAGE,
+            "page": page,
         }
 
         for attempt in range(self.MAX_SECONDARY_RETRIES + 1):
@@ -124,6 +143,27 @@ class GitHubClient:
                 return []
 
         return []
+
+    @staticmethod
+    def _claim_filters(
+        min_comments: Optional[int],
+        max_comments: Optional[int],
+        require_unassigned: bool,
+        require_no_linked_prs: bool,
+    ) -> str:
+        """Builds the search qualifiers that drop issues someone has already claimed."""
+        parts = []
+        if require_unassigned:
+            parts.append("no:assignee")
+        if require_no_linked_prs:
+            parts.append("-linked:pr")
+        if min_comments is not None and max_comments is not None:
+            parts.append(f"comments:{min_comments}..{max_comments}")
+        elif max_comments is not None:
+            parts.append(f"comments:<={max_comments}")
+        elif min_comments is not None:
+            parts.append(f"comments:>={min_comments}")
+        return "".join(f"{p} " for p in parts)
 
     def fetch_startup_issues(
         self,
@@ -235,8 +275,16 @@ class GitHubClient:
         default_language: str = "Go",
         days_back: Union[int, float] = 7,
         batch_size: int = 6,
+        min_comments: Optional[int] = None,
+        max_comments: Optional[int] = None,
+        require_unassigned: bool = True,
+        require_no_linked_prs: bool = True,
     ) -> List[Dict[str, Any]]:
-        """Fetches newcomer & mentorship issues from foundation repos (CNCF, ASWF, etc.) via GitHub API."""
+        """
+        Fetches newcomer & mentorship issues from foundation repos (CNCF, ASWF, etc.) via GitHub API.
+        Applies the same open / unassigned / no-linked-PR / comment-range rules as startups,
+        so already-claimed issues never reach the dashboard.
+        """
         since_time = datetime.now(timezone.utc) - timedelta(days=days_back)
         since_iso = since_time.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -257,7 +305,11 @@ class GitHubClient:
         for i in range(0, len(all_repos), batch_size):
             chunk = all_repos[i : i + batch_size]
             repo_filter = " ".join([f"repo:{r}" for r in chunk])
-            query = f"{repo_filter} is:issue is:open created:>={since_iso}"
+            query = (
+                f"{repo_filter} is:issue is:open "
+                f"{self._claim_filters(min_comments, max_comments, require_unassigned, require_no_linked_prs)}"
+                f"created:>={since_iso}"
+            )
 
             items = self.search_issues(query)
             for item in items:
@@ -266,6 +318,9 @@ class GitHubClient:
 
                 html_url = item.get("html_url", "")
                 if not html_url or html_url in seen_urls:
+                    continue
+
+                if require_unassigned and (item.get("assignees") or item.get("assignee")):
                     continue
 
                 item_labels = [lbl.get("name", "") for lbl in item.get("labels", [])]
@@ -314,6 +369,7 @@ class GitHubClient:
         target_labels: List[str],
         days_back: Union[int, float] = 7,
         batch_size: int = 6,
+        **filters: Any,
     ) -> List[Dict[str, Any]]:
         """Fetches newcomer & mentorship issues from CNCF repos via GitHub API."""
         return self.fetch_foundation_issues(
@@ -323,6 +379,7 @@ class GitHubClient:
             default_language="Go",
             days_back=days_back,
             batch_size=batch_size,
+            **filters,
         )
 
     def fetch_aswf_issues(
@@ -331,6 +388,7 @@ class GitHubClient:
         target_labels: List[str],
         days_back: Union[int, float] = 7,
         batch_size: int = 6,
+        **filters: Any,
     ) -> List[Dict[str, Any]]:
         """Fetches newcomer & mentorship issues from ASWF repos via GitHub API."""
         return self.fetch_foundation_issues(
@@ -340,6 +398,7 @@ class GitHubClient:
             default_language="C++",
             days_back=days_back,
             batch_size=batch_size,
+            **filters,
         )
 
     def fetch_gsoc_issues(
@@ -348,6 +407,7 @@ class GitHubClient:
         target_labels: List[str],
         days_back: Union[int, float] = 14,
         batch_size: int = 6,
+        **filters: Any,
     ) -> List[Dict[str, Any]]:
         """Fetches newcomer & mentorship issues from GSoC organization repos via GitHub API."""
         return self.fetch_foundation_issues(
@@ -357,6 +417,7 @@ class GitHubClient:
             default_language="Python",
             days_back=days_back,
             batch_size=batch_size,
+            **filters,
         )
 
     def fetch_lfx_issues(
@@ -365,6 +426,7 @@ class GitHubClient:
         target_labels: List[str],
         days_back: Union[int, float] = 7,
         batch_size: int = 6,
+        **filters: Any,
     ) -> List[Dict[str, Any]]:
         """Fetches newcomer & mentorship issues from LFX repos via GitHub API."""
         return self.fetch_foundation_issues(
@@ -374,4 +436,5 @@ class GitHubClient:
             default_language="Go",
             days_back=days_back,
             batch_size=batch_size,
+            **filters,
         )

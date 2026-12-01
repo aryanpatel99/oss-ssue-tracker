@@ -16,7 +16,7 @@ from tracker.github_client import GitHubClient
 from tracker.clotributor_client import ClotributorClient
 from tracker.lfx_client import LFXClient
 from tracker.renderer import MarkdownRenderer
-from tracker.notifier import Notifier
+from tracker.notifier import Notifier, load_seen, save_seen, select_new_issues
 
 logging.basicConfig(
     level=logging.INFO,
@@ -176,13 +176,20 @@ def main():
 
     source_days = resolve_source_days_back(settings, override_days=args.days, override_hours=args.hours)
     days_back = source_days["default"]
-    hours_back = args.hours if args.hours is not None else int(days_back * 24)
 
     min_comments = settings.get("min_comments", 1)
     max_comments = settings.get("max_comments", 6)
     require_unassigned = settings.get("require_unassigned", True)
     require_no_linked_prs = settings.get("require_no_linked_prs", True)
     batch_size = settings.get("github_search_batch_size", 5)
+    # Same "not yet claimed" rules for every GitHub-searched source. Foundation
+    # good-first-issues often have no comments yet, so their minimum is separate.
+    claim_filters = {
+        "min_comments": settings.get("foundation_min_comments", 0),
+        "max_comments": max_comments,
+        "require_unassigned": require_unassigned,
+        "require_no_linked_prs": require_no_linked_prs,
+    }
 
     all_issues = []
     seen_urls = set()
@@ -231,6 +238,7 @@ def main():
             target_labels=target_labels,
             days_back=source_days["cncf"],
             batch_size=batch_size,
+            **claim_filters,
         )
         for iss in cncf_gh_issues:
             url = iss.get("url")
@@ -246,6 +254,7 @@ def main():
             target_labels=target_labels,
             days_back=source_days["aswf"],
             batch_size=batch_size,
+            **claim_filters,
         )
         for iss in aswf_gh_issues:
             url = iss.get("url")
@@ -261,6 +270,7 @@ def main():
             target_labels=config.get("gsoc_target_labels", target_labels),
             days_back=source_days["gsoc"],
             batch_size=batch_size,
+            **claim_filters,
         )
         for iss in gsoc_gh_issues:
             url = iss.get("url")
@@ -291,6 +301,7 @@ def main():
             target_labels=config.get("lfx_target_labels", target_labels),
             days_back=source_days["lfx"],
             batch_size=batch_size,
+            **claim_filters,
         )
         for iss in lfx_gh_issues:
             url = iss.get("url")
@@ -355,7 +366,16 @@ def main():
     # Send notifications
     if args.notify:
         notifier = Notifier()
-        notifier.notify(issues=all_issues, hours=hours_back)
+        state_path = os.path.join(project_root, "seen_issues.json")
+        seen = load_seen(state_path)
+        new_issues, updated_seen = select_new_issues(all_issues, seen)
+        if seen is None:
+            logger.info(
+                f"First notification run: recorded {len(updated_seen)} existing issues "
+                "without sending; later runs notify only new ones."
+            )
+        notifier.notify(issues=new_issues)
+        save_seen(state_path, updated_seen)
 
     logger.info(f"Completed! Processed {len(all_issues)} issues.")
 
