@@ -1,0 +1,35 @@
+main.py
+  s_cac26cf9b72829::t_aa88007a881502 46,49,58,63-81,332-348
+  s_cac26cf9b72829::t_b60b346432b8e2 349
+tests/test_nst_orgs.py
+  s_cac26cf9b72829::t_c305f643c85ee6 1-80
+nst_orgs.yaml
+  s_cac26cf9b72829::t_32db22a0f37b08 1-2886
+config.yaml
+  s_cac26cf9b72829::t_aa88007a881502 9-12,257-263
+tracker/github_client.py
+  s_cac26cf9b72829::t_4f60d6b10f6cb2 441-533
+tracker/html_renderer.py
+  s_cac26cf9b72829::t_6b38b2557319f8 248-252,416,428,437,467,503-509,644
+  s_cac26cf9b72829::t_1e67f89d7b284d 246-247
+scripts/sync_nst_orgs.py
+  s_cac26cf9b72829::t_45bdc3e42d555b 1-113
+.github/workflows/daily_tracker.yml
+  s_cac26cf9b72829::t_3c3b13eba5061a 20-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c737d4572d886ecc8d90f45ab0b4f4470e503f1a",
+  "prompts": {},
+  "sessions": {
+    "s_cac26cf9b72829": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e795ada-ac61-4bc3-9d7a-73c7255f782e",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Aryan Patel <aryanpatel6215@gmail.com>"
+    }
+  }
+}
