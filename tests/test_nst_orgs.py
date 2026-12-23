@@ -1,12 +1,13 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
-from main import tag_nst_activity  # noqa: E402
+from main import load_nst_orgs, tag_nst_activity  # noqa: E402
 from sync_nst_orgs import parse_cards, select_orgs  # noqa: E402
 from tracker.github_client import GitHubClient  # noqa: E402
 
@@ -36,6 +37,16 @@ class TestSyncNstOrgs(unittest.TestCase):
         picked = [o["org"] for o in select_orgs(cards, gsoc_year=2026, min_nst_outside=3)]
         self.assertEqual(sorted(picked), ["gsoc-now", "lfx-nst", "popular"])
         self.assertEqual(picked[0], "popular")  # most NST contributors first
+
+
+class TestLoadNstOrgs(unittest.TestCase):
+    def test_excluded_orgs_are_skipped_case_insensitively(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "nst_orgs.yaml")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("orgs:\n- org: apache\n- org: LingDojo\n")
+            self.assertEqual([o["org"] for o in load_nst_orgs(path, ["lingdojo"])], ["apache"])
+            self.assertEqual(len(load_nst_orgs(path)), 2)
 
 
 class TestOrgSearch(unittest.TestCase):

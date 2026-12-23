@@ -10,6 +10,9 @@ settings:
   # Whole-organisation search over the orgs in nst_orgs.yaml (scripts/sync_nst_orgs.py).
   track_nst_orgs: true
   nst_orgs_file: "nst_orgs.yaml"
+  # Orgs to skip even if listed in nst_orgs.yaml (survives re-running the sync script).
+  nst_excluded_orgs:
+    - "lingdojo"                # kana-dojo: bot-style "paste this JSON" issues, not real dev work
   startup_days_back: 7          # Keep startup issues for 1 week
   min_comments: 1               # Active discussion threshold (minimum 1 comment)
   max_comments: 6               # Keep upper bound so issue is not already overrun
